@@ -13,6 +13,9 @@ export interface WifiInfo {
   txMbps?: number;
   authentication?: string;
   recommendation?: string;
+  bands?: WifiBandOption[];
+  bestBand?: string;
+  bandAdvice?: string;
 }
 
 export interface NetworkScanResult {
@@ -23,6 +26,28 @@ export interface NetworkScanResult {
   wifi?: WifiInfo;
   issues: string[];
   summary: string;
+}
+
+export interface WifiBandOption { ssid: string; bssid?: string; band: '2.4GHz'|'5GHz'|'6GHz'|'unknown'; channel?: number; signalPercent?: number; }
+
+export function parseNetshBands(text: string): WifiBandOption[] {
+  const options: WifiBandOption[] = [];
+  if (!text) return options;
+  const blocks = text.split(/^(?=SSID\s+\d+\s*:)/mi);
+  for (const block of blocks) {
+    const ssid = block.match(/^SSID\s+\d+\s*:\s*(.+)$/mi)?.[1]?.trim();
+    if (!ssid) continue;
+    const bssidLines = block.split(/^(?=BSSID\s+\d+\s*:)/mi).slice(1);
+    for (const b of bssidLines) {
+      const bssid = b.match(/^BSSID\s+\d+\s*:\s*([0-9a-f:]+)/mi)?.[1]?.trim();
+      const sig = b.match(/^\s*(?:Signal|Señal)\s*:\s*(\d+)%/mi)?.[1];
+      const ch = b.match(/^\s*(?:Channel|Canal)\s*:\s*(\d+)/mi)?.[1];
+      const channel = ch ? parseInt(ch, 10) : undefined;
+      const band: WifiBandOption['band'] = channel ? (channel <= 14 ? '2.4GHz' : channel <= 177 ? '5GHz' : '6GHz') : 'unknown';
+      options.push({ ssid, bssid, band, channel, signalPercent: sig ? parseInt(sig, 10) : undefined });
+    }
+  }
+  return options;
 }
 
 function parseNetshWlan(text: string): WifiInfo {
@@ -69,6 +94,20 @@ export async function scanNetwork(): Promise<NetworkScanResult> {
   const dnsArr = Array.isArray(dnsRaw) ? dnsRaw : dnsRaw ? [dnsRaw] : [];
   const dnsServers = [...new Set(dnsArr.flatMap((d: any) => Array.isArray(d.ServerAddresses) ? d.ServerAddresses : []).filter(Boolean))].slice(0, 8) as string[];
   const wifi = wlanRaw ? parseNetshWlan(wlanRaw) : undefined;
+  if (wifi?.connected && wifi.ssid) {
+    try {
+      const bandRaw = await runPwsh('netsh wlan show networks mode=bssid', 8000);
+      const allBands = parseNetshBands(bandRaw);
+      const sameSsid = allBands.filter(b => b.ssid === wifi.ssid);
+      wifi.bands = sameSsid.sort((a,b) => (b.signalPercent||0) - (a.signalPercent||0)).slice(0, 8);
+      const best = wifi.bands.find(b => b.band === '5GHz' || b.band === '6GHz') || wifi.bands[0];
+      if (best) {
+        wifi.bestBand = best.band;
+        if (best.band !== wifi.band) wifi.bandAdvice = `Your router broadcasts "${wifi.ssid}" on ${best.band} (ch ${best.channel}, ${best.signalPercent ?? '?'}% signal). Connecting to that band should improve throughput/latency.`;
+        else wifi.bandAdvice = `You are on the best detected band (${wifi.band}) for "${wifi.ssid}".`;
+      }
+    } catch {}
+  }
 
   const issues: string[] = [];
   const bad = mapped.filter(a => /down|disconnected|error|disabled/i.test(a.status));

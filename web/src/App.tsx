@@ -294,6 +294,17 @@ export default function App() {
                   <div><span className="text-slate-500">Wi-Fi:</span> {report.modules.network.wifi.ssid || '—'} <span className={`ml-2 text-xs px-2 py-0.5 rounded-full ${report.modules.network.wifi.band === '2.4GHz' ? 'bg-amber-400/15 text-amber-300' : 'bg-emerald-400/15 text-emerald-300'}`}>{report.modules.network.wifi.band}</span></div>
                   <div className="text-xs text-slate-400 mt-1">Ch {report.modules.network.wifi.channel || '?'} · Signal {report.modules.network.wifi.signalPercent ?? '?'}% · RX {report.modules.network.wifi.rxMbps ?? '?'} Mbps · TX {report.modules.network.wifi.txMbps ?? '?'} Mbps · {report.modules.network.wifi.radioType || 'radio ?'}</div>
                   {report.modules.network.wifi.recommendation && <div className="text-xs text-slate-500 mt-1">{report.modules.network.wifi.recommendation}</div>}
+                  {report.modules.network.wifi.bandAdvice && <div className="text-xs text-cyan-300 mt-1">{report.modules.network.wifi.bandAdvice}</div>}
+                  {report.modules.network.wifi.bands?.length > 0 && (
+                    <div className="mt-2 space-y-1">
+                      {report.modules.network.wifi.bands.map((b:any, i:number) => (
+                        <div key={i} className="flex items-center justify-between text-xs text-slate-400">
+                          <span>{b.ssid} · {b.band} · ch {b.channel || '?'}</span>
+                          <span>{b.signalPercent ?? '?'}%{b.bssid ? ` · ${b.bssid.slice(0,8)}` : ''}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
               <div className="text-sm text-slate-300 mb-3"><span className="text-slate-500">Auto services not running:</span> {report.modules.services?.autoNotRunning?.length ?? 0}</div>

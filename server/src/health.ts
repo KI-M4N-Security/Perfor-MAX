@@ -84,7 +84,11 @@ export async function runHealthScan(): Promise<SystemHealthReport> {
 
   const wifi = (network as any)?.wifi;
   if (wifi?.connected) {
-    if (wifi.band === '2.4GHz' && (wifi.signalPercent || 0) >= 60) {
+    if (wifi.bestBand && wifi.bestBand !== wifi.band) {
+      subscores.network = clamp(subscores.network - 8, 0, 100);
+      pushFinding(findings, { severity: 'info', category: 'network', title: `Better Wi-Fi band available (${wifi.bestBand})`, detail: wifi.bandAdvice || `Your router broadcasts "${wifi.ssid}" on ${wifi.bestBand}; switching should improve throughput/latency.`, evidence: `Current ${wifi.band} ch ${wifi.channel}, ${wifi.signalPercent ?? '?'}% · ${wifi.bands?.length || 0} band(s) detected`, scoreImpact: -1 });
+      recommendations.push({ id: 'wifi-band', title: `Connect to ${wifi.bestBand} Wi-Fi`, description: wifi.bandAdvice || `Use the ${wifi.bestBand} SSID/BSSID for better speed and latency.`, risk: 'low', reversible: true, category: 'network', estimatedGain: 'Higher throughput / lower latency', safe: true });
+    } else if (wifi.band === '2.4GHz' && (wifi.signalPercent || 0) >= 60) {
       subscores.network = clamp(subscores.network - 8, 0, 100);
       pushFinding(findings, { severity: 'info', category: 'network', title: 'Wi-Fi on 2.4GHz (5GHz may be better)', detail: `Connected to "${wifi.ssid || 'Wi-Fi'}" on 2.4GHz ch ${wifi.channel || '?'} (${wifi.signalPercent ?? '?'}% signal, ${wifi.rxMbps ?? '?'} Mbps rx). With good signal, 5GHz/6GHz usually gives higher throughput and lower latency.`, evidence: `Band ${wifi.band}, channel ${wifi.channel}, signal ${wifi.signalPercent}%`, scoreImpact: -1 });
       recommendations.push({ id: 'wifi-band', title: 'Prefer 5GHz Wi-Fi band', description: 'If your router broadcasts the same or separate 5GHz SSID and you are near it, connect to 5GHz for better speed/latency. Keep 2.4GHz for long range/IoT.', risk: 'low', reversible: true, category: 'network', estimatedGain: 'Higher throughput / lower latency', safe: true });
