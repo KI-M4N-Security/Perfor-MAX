@@ -1,4 +1,5 @@
 import { runPwshJson } from '../powershell.js';
+import { scanDriversMac } from './macos/drivers.js';
 
 export interface DriverIssue {
   status: string;
@@ -43,6 +44,7 @@ function assess(name: string, cls: string | undefined, status: string, code: any
 const rank: Record<DriverIssue['impact'], number> = { critical: 0, high: 1, medium: 2, low: 3 };
 
 export async function scanDrivers(): Promise<DriverScanResult> {
+  if (process.platform === 'darwin') return scanDriversMac();
   const raw = await runPwshJson<any[]>('Get-PnpDevice -Status Error,Degraded,Unknown -ErrorAction SilentlyContinue | Select-Object Status,Class,FriendlyName,InstanceId,ConfigManagerErrorCode | Select-Object -First 80');
   const arr = Array.isArray(raw) ? raw : raw ? [raw] : [];
   const issues: DriverIssue[] = arr.map(d => {

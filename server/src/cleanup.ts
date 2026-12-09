@@ -17,6 +17,18 @@ function getTargets(): TargetDef[] {
     ];
   }
   const home = os.homedir();
+  if (process.platform === 'darwin') {
+    return [
+      { id: 'user-caches', label: 'User Library Caches', path: path.join(home, 'Library', 'Caches'), category: 'cache', safe: true, description: 'Per-user app caches. Apps rebuild them automatically; quit heavy apps first.' },
+      { id: 'user-logs', label: 'User Logs & Diagnostics', path: path.join(home, 'Library', 'Logs'), category: 'logs', safe: true, description: 'User-level logs and crash reports. Safe to remove; new logs are recreated.' },
+      { id: 'tmp', label: 'System Temp (/tmp)', path: '/tmp', category: 'temp', safe: true, description: 'Temporary files; active files may be recreated by running apps.' },
+      { id: 'var-tmp', label: 'Var Temp (/private/var/tmp)', path: '/private/var/tmp', category: 'temp', safe: true, description: 'Persistent temporary files.' },
+      { id: 'xcode-derived', label: 'Xcode DerivedData', path: path.join(home, 'Library', 'Developer', 'Xcode', 'DerivedData'), category: 'cache', safe: true, description: 'Xcode build products. Rebuilt automatically on the next build.' },
+      { id: 'core-sim-cache', label: 'CoreSimulator Caches', path: path.join(home, 'Library', 'Developer', 'CoreSimulator', 'Caches'), category: 'cache', safe: true, description: 'iOS Simulator caches. Recreated as needed.' },
+      { id: 'xcode-device-support', label: 'Xcode iOS DeviceSupport', path: path.join(home, 'Library', 'Developer', 'Xcode', 'iOS DeviceSupport'), category: 'cache', safe: true, description: 'Device symbols re-downloaded when an iPhone/iPad reconnects.' },
+      { id: 'trash', label: 'Trash', path: path.join(home, '.Trash'), category: 'trash', safe: false, description: 'Review manually. Emptying Trash is never automatic because files may still be needed.' },
+    ];
+  }
   return [
     { id: 'tmp', label: 'System Temp (/tmp)', path: '/tmp', category: 'temp', safe: true, description: 'Temporary files; active files may be recreated by running apps.' },
     { id: 'user-cache', label: 'User Cache', path: path.join(home, '.cache'), category: 'cache', safe: true, description: 'Application cache files that can usually be rebuilt.' },

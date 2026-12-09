@@ -1,14 +1,16 @@
 import { runPwshJson } from '../powershell.js';
+import { scanStartupMac } from './macos/startup.js';
 
 export interface StartupItem {
   id: string;
   name: string;
   source: string;
-  sourceType: 'hkcu-run' | 'hklm-run' | 'startup-folder' | 'other';
+  sourceType: 'hkcu-run' | 'hklm-run' | 'startup-folder' | 'launch-agent-user' | 'launch-agent-system' | 'launch-daemon' | 'other';
   command?: string;
   enabled: boolean;
   impact: 'low'|'medium'|'high'|'unknown';
   manageable: boolean;
+  path?: string;
 }
 
 export interface StartupScanResult { count: number; items: StartupItem[]; summary: string; }
@@ -16,6 +18,11 @@ export interface StartupScanResult { count: number; items: StartupItem[]; summar
 function mkId(s: string) { return Buffer.from(s).toString('base64url').slice(0, 24); }
 
 export async function scanStartup(): Promise<StartupScanResult> {
+  if (process.platform === 'darwin') return scanStartupMac();
+  return scanStartupWindows();
+}
+
+async function scanStartupWindows(): Promise<StartupScanResult> {
   const raw = await runPwshJson<any[]>(`$items=@();
     try { Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -ErrorAction SilentlyContinue | ForEach-Object { $_.PSObject.Properties | Where-Object {$_.Name -notlike 'PS*'} | ForEach-Object { $items += [pscustomobject]@{Name=$_.Name; Command=[string]$_.Value; Location='HKCU Run'; SourceType='hkcu-run'; Enabled=$true} } } } catch {}
     try { Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunDisabledByUPU' -ErrorAction SilentlyContinue | ForEach-Object { $_.PSObject.Properties | Where-Object {$_.Name -notlike 'PS*'} | ForEach-Object { $items += [pscustomobject]@{Name=$_.Name; Command=[string]$_.Value; Location='HKCU Run (disabled)'; SourceType='hkcu-run'; Enabled=$false} } } } catch {}

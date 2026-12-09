@@ -1,0 +1,19 @@
+{
+  "name": "perfor-max",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Local-first cross-platform performance & health utility POC (Windows, macOS, Linux).",
+  "type": "module",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix web install",
+    "dev": "node scripts/dev.mjs",
+    "dev:server": "npm --prefix server run dev",
+    "dev:web": "npm --prefix web run dev",
+    "build": "npm --prefix server run build && npm --prefix web run build",
+    "check": "npm --prefix server run check && npm --prefix web exec -- tsc -b",
+    "start": "node scripts/dev.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

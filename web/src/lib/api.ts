@@ -18,7 +18,7 @@ export const api = {
   cleanupPreview: (targetIds?: string[]) => fetch('/api/cleanup/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targetIds }) }).then(j<CleanupPreview>),
   cleanupApply: (previewId: string) => fetch('/api/cleanup/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ previewId }) }).then(j<ActionResult>),
   applyAction: (actionId: string) => fetch('/api/actions/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actionId }) }).then(j<ActionResult>),
-  topology: () => fetch('/api/network/topology').then(j<any>),
+  topology: (deep = false) => fetch(`/api/network/topology${deep ? '?deep=1' : ''}`).then(j<any>),
   saveDeviceLabel: (id: string, name: string, tag: string) => fetch('/api/network/device-label', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, name, tag }) }).then(j<any>),
   toggleStartup: (name: string, sourceType: string, enable: boolean) => fetch('/api/startup/toggle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, sourceType, enable }) }).then(j<ActionResult>),
 };

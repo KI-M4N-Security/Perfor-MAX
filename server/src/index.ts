@@ -7,7 +7,8 @@ import { applyCleanup, previewCleanup } from './cleanup.js';
 import { applyAction, toggleStartup } from './actions.js';
 import { scanTopology } from './scanners/topology.js';
 import { writeDeviceLabel } from './store.js';
-import type { CapabilityMatrix, ScanHistoryEntry, SystemHealthReport } from './types.js';
+import { getCapabilities } from './platform.js';
+import type { ScanHistoryEntry, SystemHealthReport } from './types.js';
 import { now } from './utils.js';
 
 const app = express();
@@ -18,21 +19,9 @@ const PORT = Number(process.env.PORT || 8787);
 const history: ScanHistoryEntry[] = [];
 let lastReport: SystemHealthReport | null = null;
 
-app.get('/api/capabilities', (_req, res) => {
-  const caps: CapabilityMatrix = {
-    schemaVersion: 1,
-    os: os.type(),
-    platform: process.platform,
-    release: os.release(),
-    arch: os.arch(),
-    hostname: os.hostname(),
-    isElevated: false, // POC: unknown/false; Tauri/Rust will detect properly
-    canCleanupTemp: true,
-    canReadStartup: true,
-    canExportReport: true,
-    mode: 'web-poc',
-  };
-  res.json(caps);
+app.get('/api/capabilities', async (_req, res) => {
+  try { res.json(await getCapabilities()); }
+  catch (e: any) { res.status(500).json({ error: e.message || String(e) }); }
 });
 
 app.get('/api/telemetry', async (_req, res) => {
@@ -57,9 +46,11 @@ app.get('/api/health/latest', (_req, res) => {
 
 app.get('/api/health/history', (_req, res) => res.json(history));
 
-app.get('/api/network/topology', async (_req, res) => {
-  try { res.json(await scanTopology()); }
-  catch (e: any) { res.status(500).json({ error: e.message || String(e) }); }
+app.get('/api/network/topology', async (req, res) => {
+  try {
+    const deep = req.query.deep === '1' || req.query.deep === 'true';
+    res.json(await scanTopology(deep));
+  } catch (e: any) { res.status(500).json({ error: e.message || String(e) }); }
 });
 
 app.post('/api/network/device-label', async (req, res) => {

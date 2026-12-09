@@ -37,7 +37,10 @@ export async function getTelemetrySnapshot(): Promise<TelemetrySnapshot> {
   lastDisk = { r: fsStats?.rIO || 0, w: fsStats?.wIO || 0, ts };
 
   const total = mem?.total || os.totalmem();
-  const used = mem?.active || (total - (mem?.available || os.freemem()));
+  // Prefer total - available: accurate and consistent on Windows, macOS and Linux.
+  const used = (mem?.total && mem?.available != null)
+    ? mem.total - mem.available
+    : (mem?.active || (total - (mem?.available || os.freemem())));
 
   return {
     timestampMs: ts,

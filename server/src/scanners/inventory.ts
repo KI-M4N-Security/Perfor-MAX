@@ -1,6 +1,7 @@
 import os from 'node:os';
 import si from 'systeminformation';
 import { runPwshJson } from '../powershell.js';
+import { runJson } from '../shell.js';
 
 export interface SystemInventory {
   hostname: string;
@@ -9,6 +10,8 @@ export interface SystemInventory {
   arch: string;
   manufacturer?: string;
   model?: string;
+  chip?: string;
+  isAppleSilicon?: boolean;
   cpu: { brand: string; cores: number; threads: number; speedGHz: number; };
   memory: { totalBytes: number; usedBytes: number; availableBytes: number; };
   gpus: Array<{ name: string; driverVersion?: string; driverDate?: string; vramMb?: number }>;
@@ -16,8 +19,14 @@ export interface SystemInventory {
   networkAdapters: Array<{ name: string; type: string; speedMbps?: number; ip4?: string; mac?: string; state?: string }>;
 }
 
+async function readMacHardware(): Promise<any | null> {
+  if (process.platform !== 'darwin') return null;
+  const data = await runJson<any>('system_profiler', ['SPHardwareDataType', '-json'], 10000);
+  return data?.SPHardwareDataType?.[0] || null;
+}
+
 export async function getInventory(): Promise<SystemInventory> {
-  const [cpu, mem, graphics, diskLayout, osInfo, netIf, winSys, winCpu, winGpu, winDisks] = await Promise.all([
+  const [cpu, mem, graphics, diskLayout, osInfo, netIf, winSys, winCpu, winGpu, winDisks, macHW] = await Promise.all([
     si.cpu().catch(() => null),
     si.mem().catch(() => null),
     si.graphics().catch(() => null),
@@ -28,28 +37,40 @@ export async function getInventory(): Promise<SystemInventory> {
     runPwshJson<any>('Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed'),
     runPwshJson<any[]>('Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion,DriverDate,AdapterRAM'),
     runPwshJson<any[]>('Get-PhysicalDisk | Select-Object FriendlyName,MediaType,HealthStatus,Size,BusType'),
+    readMacHardware().catch(() => null),
   ]);
 
   const gpusRaw = Array.isArray(winGpu) ? winGpu : winGpu ? [winGpu] : [];
   const disksRaw = Array.isArray(winDisks) ? winDisks : winDisks ? [winDisks] : [];
   const netArr = Array.isArray(netIf) ? netIf : [];
+  const isAppleSilicon = process.platform === 'darwin' && process.arch === 'arm64';
+  const macCores = Number(macHW?.number_processors) || cpu?.physicalCores || os.cpus().length;
+  const macThreads = Number(macHW?.total_number_of_cores) || cpu?.cores || os.cpus().length;
+  const cpuBrand = process.platform === 'darwin'
+    ? String(macHW?.chip_type || macHW?.processor_name || cpu?.brand || 'Apple Silicon')
+    : String(winCpu?.Name || cpu?.brand || 'Unknown CPU');
+  const cpuSpeed = process.platform === 'darwin'
+    ? Number(cpu?.speed || 0)
+    : Number(winCpu?.MaxClockSpeed || cpu?.speed || 0) / 1000;
 
   return {
     hostname: os.hostname(),
-    os: osInfo?.distro || os.type(),
+    os: osInfo?.distro || (process.platform === 'darwin' ? 'macOS' : os.type()),
     osVersion: osInfo?.release || os.release(),
     arch: os.arch(),
-    manufacturer: winSys?.Manufacturer,
-    model: winSys?.Model,
+    manufacturer: process.platform === 'darwin' ? 'Apple Inc.' : winSys?.Manufacturer,
+    model: process.platform === 'darwin' ? String(macHW?.machine_name || macHW?.machine_model || 'Mac') : winSys?.Model,
+    chip: process.platform === 'darwin' ? String(macHW?.chip_type || macHW?.processor_name || cpuBrand) : undefined,
+    isAppleSilicon: process.platform === 'darwin' ? isAppleSilicon : undefined,
     cpu: {
-      brand: winCpu?.Name || cpu?.brand || 'Unknown CPU',
-      cores: winCpu?.NumberOfCores || cpu?.physicalCores || os.cpus().length,
-      threads: winCpu?.NumberOfLogicalProcessors || cpu?.cores || os.cpus().length,
-      speedGHz: +(((winCpu?.MaxClockSpeed || cpu?.speed || 0) / 1000).toFixed(2)),
+      brand: cpuBrand,
+      cores: process.platform === 'darwin' ? macCores : (winCpu?.NumberOfCores || cpu?.physicalCores || os.cpus().length),
+      threads: process.platform === 'darwin' ? macThreads : (winCpu?.NumberOfLogicalProcessors || cpu?.cores || os.cpus().length),
+      speedGHz: +(cpuSpeed.toFixed(2)),
     },
     memory: {
       totalBytes: mem?.total || os.totalmem(),
-      usedBytes: mem?.active || (os.totalmem() - os.freemem()),
+      usedBytes: (mem?.total && mem?.available != null) ? mem.total - mem.available : (mem?.active || (os.totalmem() - os.freemem())),
       availableBytes: mem?.available || os.freemem(),
     },
     gpus: gpusRaw.length ? gpusRaw.map(g => ({ name: g.Name, driverVersion: g.DriverVersion, driverDate: g.DriverDate, vramMb: g.AdapterRAM ? Math.round(Number(g.AdapterRAM) / 1024 / 1024) : undefined })) :

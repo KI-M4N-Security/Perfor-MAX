@@ -1,9 +1,24 @@
 export type ScanMode = 'quick' | 'full';
+export type OsFamily = 'windows' | 'macos' | 'linux';
+
+export interface PlatformToolInfo { name: string; available: boolean; purpose: string; }
+
+export interface PlatformProfile {
+  id: OsFamily;
+  label: string;
+  tagline: string;
+  tools: Array<{ name: string; command: string; purpose: string }>;
+  setup: string[];
+  tuning: string[];
+  limitations: string[];
+}
 
 export interface CapabilityMatrix {
   schemaVersion: 1;
   os: string;
   platform: string;
+  family: OsFamily;
+  nativeFamily: OsFamily;
   release: string;
   arch: string;
   hostname: string;
@@ -12,6 +27,22 @@ export interface CapabilityMatrix {
   canReadStartup: boolean;
   canExportReport: boolean;
   mode: 'web-poc' | 'tauri';
+  tools: PlatformToolInfo[];
+  supports: {
+    cleanup: boolean;
+    startupRead: boolean;
+    startupToggle: boolean;
+    powerPlan: boolean;
+    dnsFlush: boolean;
+    wifiBandScan: boolean;
+    topology: boolean;
+    deepTopology: boolean;
+    driverScan: boolean;
+    services: boolean;
+    keepAwake: boolean;
+  };
+  profiles: PlatformProfile[];
+  notes: string[];
 }
 
 export interface TelemetrySnapshot {
@@ -62,6 +93,17 @@ export interface RecommendedAction {
   safe: boolean;
 }
 
+export interface ScanModules {
+  inventory?: any;
+  drivers?: any;
+  startup?: any;
+  services?: any;
+  power?: any;
+  network?: any;
+  storage?: any;
+  macos?: any;
+}
+
 export interface SystemHealthReport {
   schemaVersion: 1;
   scanId: string;
@@ -83,6 +125,7 @@ export interface SystemHealthReport {
     cpuModel: string;
     totalMemoryGb: number;
   };
+  modules?: ScanModules;
 }
 
 export interface CleanupItem {

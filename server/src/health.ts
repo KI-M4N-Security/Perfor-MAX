@@ -8,26 +8,37 @@ import { scanStartup } from './scanners/startup.js';
 import { scanPower } from './scanners/power.js';
 import { scanServices } from './scanners/services.js';
 import { scanNetwork } from './scanners/network.js';
+import { scanMacInsights } from './scanners/macos/insights.js';
 import path from 'node:path';
 
 async function measureTempBytes(): Promise<{ bytes: number; files: number }> {
+  const home = os.homedir();
   const targets: string[] = [];
   if (process.platform === 'win32') {
     const t = process.env.TEMP || process.env.TMP;
     if (t) targets.push(t);
+  } else if (process.platform === 'darwin') {
+    targets.push(
+      path.join(home, 'Library', 'Caches'),
+      path.join(home, 'Library', 'Logs'),
+      '/tmp',
+      '/private/var/tmp',
+      path.join(home, 'Library', 'Developer', 'Xcode', 'DerivedData'),
+      path.join(home, 'Library', 'Developer', 'CoreSimulator', 'Caches'),
+    );
   } else {
-    targets.push('/tmp', path.join(os.homedir(), '.cache'));
+    targets.push('/tmp', path.join(home, '.cache'));
   }
-  let bytes = 0, files = 0;
-  for (const t of targets) if (await pathExists(t)) { const s = await dirSize(t, 3000); bytes += s.bytes; files += s.files; }
-  return { bytes, files };
+  const sizes = await Promise.all(targets.map(async (t) => (await pathExists(t)) ? dirSize(t, 2500).catch(() => ({ bytes: 0, files: 0 })) : { bytes: 0, files: 0 }));
+  return sizes.reduce((a, s) => ({ bytes: a.bytes + s.bytes, files: a.files + s.files }), { bytes: 0, files: 0 });
 }
 
 function pushFinding(findings: HealthFinding[], f: Omit<HealthFinding, 'id'>) { findings.push({ id: uid('find'), ...f }); }
 
 export async function runHealthScan(): Promise<SystemHealthReport> {
   const startedAtMs = now();
-  const [inventory, mem, load, fsSize, processes, temp, drivers, startup, power, services, network] = await Promise.all([
+  const isMac = process.platform === 'darwin';
+  const [inventory, mem, load, fsSize, processes, temp, drivers, startup, power, services, network, macos] = await Promise.all([
     getInventory().catch(() => null),
     si.mem().catch(() => null),
     si.currentLoad().catch(() => null),
@@ -39,10 +50,13 @@ export async function runHealthScan(): Promise<SystemHealthReport> {
     scanPower().catch(() => null),
     scanServices().catch(() => null),
     scanNetwork().catch(() => null),
+    isMac ? scanMacInsights().catch(() => null) : Promise.resolve(null),
   ]);
 
   const totalMem = mem?.total || inventory?.memory.totalBytes || os.totalmem();
-  const usedMem = mem?.active || inventory?.memory.usedBytes || (totalMem - os.freemem());
+  const usedMem = (mem?.total && mem?.available != null)
+    ? mem.total - mem.available
+    : (mem?.active || inventory?.memory.usedBytes || (totalMem - os.freemem()));
   const memPct = (usedMem / totalMem) * 100;
   const cpuPct = load?.currentLoad ?? 0;
   const primaryDisk = fsSize.find(d => (process.platform === 'win32' ? d.mount === 'C:' : d.mount === '/')) || fsSize[0];
@@ -66,6 +80,16 @@ export async function runHealthScan(): Promise<SystemHealthReport> {
   if (memPct > 90) { subscores.memory -= 45; pushFinding(findings, { severity: 'critical', category: 'memory', title: 'Memory pressure critical', detail: 'Low memory headroom causes stutter and paging.', evidence: `${memPct.toFixed(1)}% used (${(usedMem/1024**3).toFixed(1)}/${(totalMem/1024**3).toFixed(1)} GB)`, scoreImpact: -9 }); }
   else if (memPct > 75) { subscores.memory -= 25; pushFinding(findings, { severity: 'warning', category: 'memory', title: 'Memory elevated', detail: 'Consider closing heavy apps or reducing startup load.', evidence: `${memPct.toFixed(1)}% used`, scoreImpact: -5 }); }
   else pushFinding(findings, { severity: 'good', category: 'memory', title: 'Memory healthy', detail: 'RAM headroom is adequate.', evidence: `${memPct.toFixed(1)}% used`, scoreImpact: 0 });
+
+  // macOS memory pressure & swap (more reliable than raw % used)
+  if (macos?.memoryPressurePercent != null && macos.memoryPressurePercent > 85) {
+    if (memPct <= 85) subscores.memory = clamp(subscores.memory - 10, 0, 100);
+    pushFinding(findings, { severity: 'warning', category: 'memory', title: 'macOS memory pressure high', detail: 'The kernel is compressing or swapping memory, which reduces responsiveness under load.', evidence: `${macos.memoryPressurePercent}% pressure · ${(macos.memoryFreePercent ?? 0)}% free`, scoreImpact: -3 });
+  }
+  if (macos?.swapUsedBytes && macos.swapUsedBytes > 2 * 1024 ** 3) {
+    if (memPct <= 85) subscores.memory = clamp(subscores.memory - 5, 0, 100);
+    pushFinding(findings, { severity: 'info', category: 'memory', title: 'Significant swap in use', detail: 'Swap means RAM pressure is pushing data to disk; closing heavy apps or adding RAM helps.', evidence: `${(macos.swapUsedBytes / 1024 ** 3).toFixed(1)} GB swap used`, scoreImpact: -1 });
+  }
 
   // Storage
   if (diskUsedPct > 92 || diskFreeGb < 10) { subscores.storage -= 40; pushFinding(findings, { severity: 'critical', category: 'storage', title: 'Storage critically low', detail: 'Low disk space hurts performance, updates, and virtual memory.', evidence: `${diskUsedPct.toFixed(1)}% used, ${diskFreeGb.toFixed(1)} GB free`, scoreImpact: -10 }); }
@@ -104,23 +128,73 @@ export async function runHealthScan(): Promise<SystemHealthReport> {
 
   // Drivers/devices
   if (drivers && drivers.issueCount > 0) {
-    const impactful = drivers.issues.filter(i => i.status === 'Error' || /network|display|storage|disk|gpu|wifi|ethernet/i.test(`${i.class} ${i.name}`));
+    const impactful = drivers.issues.filter(i => i.impact === 'critical' || i.impact === 'high' || i.status === 'Error' || /network|display|storage|disk|gpu|wifi|ethernet|system extension/i.test(`${i.class} ${i.name}`));
     const sev = impactful.length > 0 ? 'warning' : 'info';
     subscores.storage -= impactful.length > 0 ? 5 : 0; // minor score impact; drivers affect stability/perf
     subscores.network -= drivers.issues.some(i => /network|wifi|ethernet|realtek|intel/i.test(i.name)) ? 10 : 0;
-    pushFinding(findings, { severity: sev, category: 'general', title: 'Device/driver issues detected', detail: drivers.summary, evidence: drivers.issues.slice(0,3).map(i=>`${i.status}: ${i.name}`).join(' | '), scoreImpact: impactful.length ? -3 : -1 });
-    if (impactful.length) recommendations.push({ id: 'review-drivers', title: 'Review driver/device issues', description: 'Update or reinstall drivers for impactful devices (network/GPU/storage first).', risk: 'medium', reversible: true, category: 'general', estimatedGain: 'Stability & performance', safe: false });
+    pushFinding(findings, {
+      severity: sev, category: 'general', title: isMac ? 'System extension / device items flagged' : 'Device/driver issues detected',
+      detail: drivers.summary, evidence: drivers.issues.slice(0, 3).map(i => `${i.status}: ${i.name}`).join(' | '), scoreImpact: impactful.length ? -3 : -1,
+    });
+    if (impactful.length) recommendations.push({
+      id: 'review-drivers', title: isMac ? 'Review system extensions & devices' : 'Review driver/device issues',
+      description: isMac ? 'Approve or update impactful system extensions, then recheck. Approve only extensions you trust.' : 'Update or reinstall drivers for impactful devices (network/GPU/storage first).',
+      risk: 'medium', reversible: true, category: 'general', estimatedGain: 'Stability & performance', safe: false,
+    });
   } else {
-    pushFinding(findings, { severity: 'good', category: 'general', title: 'No driver/device errors detected', detail: 'PnP devices reported no active errors.', evidence: 'Get-PnpDevice scan', scoreImpact: 0 });
+    pushFinding(findings, { severity: 'good', category: 'general', title: isMac ? 'No system extension or device issues detected' : 'No driver/device errors detected', detail: isMac ? 'System extensions, kexts and USB devices look consistent.' : 'PnP devices reported no active errors.', evidence: isMac ? 'systemextensionsctl / kmutil / system_profiler' : 'Get-PnpDevice scan', scoreImpact: 0 });
   }
 
-  // Power plan
+  // Thermal pressure (macOS)
+  if (macos?.thermal?.throttled) {
+    subscores.cpu = clamp(subscores.cpu - 10, 0, 100);
+    pushFinding(findings, {
+      severity: 'warning', category: 'cpu', title: 'Thermal throttling detected',
+      detail: `macOS is limiting CPU resources to manage heat (speed limit ${macos.thermal.speedLimit ?? '?'}%, scheduler ${macos.thermal.schedulerLimit ?? '?'}%). Improve airflow and avoid sustained heavy loads.`,
+      evidence: `pmset -g therm · ${macos.thermal.availableCpus || '?'} CPUs available`, scoreImpact: -3,
+    });
+  }
+
+  // Power plan / macOS power state
   if (power && !power.isHighPerformance) {
     subscores.cpu = clamp(subscores.cpu - 5, 0, 100);
-    pushFinding(findings, { severity: 'info', category: 'cpu', title: 'Power plan not set to high performance', detail: `Active plan: ${power.activePlan || 'unknown'}. High performance can improve responsiveness on AC power.`, evidence: power.activePlan || 'powercfg', scoreImpact: -1 });
-    recommendations.push({ id: 'power-plan', title: 'Switch to High Performance', description: 'Set Windows power plan to High Performance while plugged in for better responsiveness.', risk: 'low', reversible: true, category: 'cpu', estimatedGain: 'Better responsiveness', safe: true });
+    if (isMac) {
+      const lowPower = power.lowPowerMode;
+      pushFinding(findings, {
+        severity: 'info', category: 'cpu',
+        title: lowPower ? 'Low Power Mode is enabled' : 'Mac is not in a performance power state',
+        detail: `${power.summary} ${lowPower ? 'Disable Low Power Mode while on AC for maximum responsiveness.' : 'Connect to power for sustained performance.'}`,
+        evidence: power.activePlan || 'pmset', scoreImpact: -1,
+      });
+      recommendations.push({
+        id: 'power-plan', title: 'Disable Low Power Mode',
+        description: 'On AC power, turn off Low Power Mode in System Settings → Battery (or run sudo pmset -a lowpowermode 0) for better responsiveness.',
+        risk: 'low', reversible: true, category: 'cpu', estimatedGain: 'Better responsiveness', safe: true,
+      });
+    } else {
+      pushFinding(findings, { severity: 'info', category: 'cpu', title: 'Power plan not set to high performance', detail: `Active plan: ${power.activePlan || 'unknown'}. High performance can improve responsiveness on AC power.`, evidence: power.activePlan || 'powercfg', scoreImpact: -1 });
+      recommendations.push({ id: 'power-plan', title: 'Switch to High Performance', description: 'Set Windows power plan to High Performance while plugged in for better responsiveness.', risk: 'low', reversible: true, category: 'cpu', estimatedGain: 'Better responsiveness', safe: true });
+    }
   } else if (power?.isHighPerformance) {
-    pushFinding(findings, { severity: 'good', category: 'cpu', title: 'Performance power plan active', detail: `Active plan: ${power.activePlan}`, evidence: 'powercfg', scoreImpact: 0 });
+    pushFinding(findings, { severity: 'good', category: 'cpu', title: isMac ? 'Performance power state active' : 'Performance power plan active', detail: isMac ? power.summary : `Active plan: ${power.activePlan}`, evidence: isMac ? 'pmset' : 'powercfg', scoreImpact: 0 });
+  }
+
+  // macOS battery condition & security posture (informational)
+  if (macos?.battery && ((macos.battery.healthPercent != null && macos.battery.healthPercent < 80) || (macos.battery.condition && !/normal/i.test(macos.battery.condition)))) {
+    pushFinding(findings, {
+      severity: 'info', category: 'general', title: 'Battery health worth reviewing',
+      detail: `Battery condition: ${macos.battery.condition || 'unknown'}${macos.battery.healthPercent != null ? `, health ~${macos.battery.healthPercent}%` : ''}${macos.battery.cycleCount != null ? `, ${macos.battery.cycleCount} cycles` : ''}. Consider an Apple battery service if endurance or peak power drops.`,
+      evidence: 'ioreg AppleSmartBattery', scoreImpact: 0,
+    });
+  }
+  if (macos?.sip && /disabled/i.test(macos.sip)) {
+    pushFinding(findings, { severity: 'info', category: 'general', title: 'System Integrity Protection is disabled', detail: 'SIP is off. Re-enable it unless you have a specific development reason; it protects core system files.', evidence: `csrutil: ${macos.sip}`, scoreImpact: 0 });
+  }
+  if (macos?.gatekeeperEnabled === false) {
+    pushFinding(findings, { severity: 'info', category: 'general', title: 'Gatekeeper assessments are disabled', detail: 'macOS is not assessing downloaded apps. Re-enable Gatekeeper in Security settings for safer installs.', evidence: 'spctl --status: disabled', scoreImpact: 0 });
+  }
+  if (macos?.fileVault === 'Off') {
+    pushFinding(findings, { severity: 'info', category: 'general', title: 'FileVault disk encryption is off', detail: 'Enabling FileVault protects data if the Mac is lost or stolen. It has little ongoing performance cost on Apple Silicon.', evidence: 'fdesetup status', scoreImpact: 0 });
   }
 
   // Services
@@ -163,6 +237,7 @@ export async function runHealthScan(): Promise<SystemHealthReport> {
       power: power || undefined,
       network: network || undefined,
       storage: { disks: fsSize.map(d => ({ fs: d.fs, mount: d.mount, type: d.type, size: d.size, used: d.used, available: d.available, use: d.use })) },
+      macos: macos || undefined,
     },
   };
 }

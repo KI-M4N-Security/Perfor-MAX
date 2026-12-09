@@ -1,4 +1,5 @@
-import { runPwsh, runPwshJson } from '../powershell.js';
+import { runPwsh } from '../powershell.js';
+import { scanPowerMac } from './macos/power.js';
 
 export interface PowerScanResult {
   activePlan?: string;
@@ -6,9 +7,14 @@ export interface PowerScanResult {
   isHighPerformance: boolean;
   recommendations: string[];
   summary: string;
+  onAC?: boolean;
+  lowPowerMode?: boolean;
+  thermal?: { speedLimit?: number; schedulerLimit?: number; availableCpus?: number; throttled: boolean };
+  battery?: { percent?: number; charging?: boolean; cycleCount?: number; condition?: string; healthPercent?: number };
 }
 
 export async function scanPower(): Promise<PowerScanResult> {
+  if (process.platform === 'darwin') return scanPowerMac();
   const raw = await runPwsh('powercfg /getactivescheme');
   const guidMatch = raw.match(/Power Scheme GUID: ([a-f0-9-]+)/i);
   const nameMatch = raw.match(/\((.+)\)\s*$/m);

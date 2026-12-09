@@ -21,7 +21,7 @@ interface State {
   previewCleanup: () => Promise<void>;
   applyCleanup: () => Promise<void>;
   applyRecommendation: (actionId: string) => Promise<void>;
-  loadTopology: () => Promise<void>;
+  loadTopology: (deep?: boolean) => Promise<void>;
   saveDeviceLabel: (id: string, name: string, tag: string) => Promise<void>;
   toggleStartup: (name: string, sourceType: string, enable: boolean) => Promise<void>;
 }
@@ -73,8 +73,8 @@ export const useAppStore = create<State>((set, get) => ({
       await get().scan();
     } catch (e: any) { set({ cleaning: false, error: e.message }); }
   },
-  loadTopology: async () => {
-    try { set({ topology: await api.topology(), error: null }); }
+  loadTopology: async (deep = false) => {
+    try { set({ topology: await api.topology(deep), error: null }); }
     catch (e: any) { set({ error: e.message }); }
   },
   saveDeviceLabel: async (id: string, name: string, tag: string) => {

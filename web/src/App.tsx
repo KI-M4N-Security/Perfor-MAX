@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Activity, Cpu, HardDrive, MemoryStick, Network, ShieldCheck, Sparkles, Trash2, Gauge, Clock3, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
+import { Activity, Battery, Cpu, HardDrive, MemoryStick, Network, ShieldCheck, Sparkles, Trash2, Gauge, Clock3, AlertTriangle, CheckCircle2, Info, Lock, Thermometer } from 'lucide-react';
 import { ScoreGauge } from './components/ScoreGauge';
 import { TelemetryChart } from './components/TelemetryChart';
 import { TopologyMap } from './components/TopologyMap';
 import { DetailDrawer, type DetailItem } from './components/DetailDrawer';
+import { PlatformPanel } from './components/PlatformPanel';
 import { useAppStore } from './store/useAppStore';
-import type { FindingSeverity } from './lib/types';
+import type { FindingSeverity, OsFamily } from './lib/types';
 
 const fmtBytes = (n: number) => {
   if (n < 1024) return `${n} B`;
@@ -31,30 +32,46 @@ function Stat({ icon, label, value, sub }: { icon: React.ReactNode; label: strin
 export default function App() {
   const s = useAppStore();
   const [detail, setDetail] = useState<DetailItem | null>(null);
+  const [osView, setOsView] = useState<OsFamily | null>(null);
   useEffect(() => { s.init(); }, []);
   useEffect(() => { const t = setInterval(() => s.pollTelemetry(), 2000); return () => clearInterval(t); }, []);
 
   const t = s.telemetry;
   const report = s.report;
   const topFindings = useMemo(() => (report?.findings || []).slice(0, 6), [report]);
+  const nativeFamily = s.capabilities?.nativeFamily ?? 'windows';
+  const activeFamily = osView ?? nativeFamily;
+  const nativeLabel = s.capabilities?.profiles.find(p => p.id === nativeFamily)?.label ?? 'Windows';
+  const isMac = nativeFamily === 'macos';
+  const stepsWord = isMac ? 'macOS' : 'Windows';
+  const mac = report?.modules?.macos;
+  const fmtGB = (bytes?: number) => bytes == null ? '—' : `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
   return (
     <div className="min-h-screen grid-bg text-slate-100">
       <div className="max-w-7xl mx-auto px-4 py-6 md:py-10">
         <header className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-8">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full glass text-xs text-cyan-200 mb-3"><Sparkles className="w-3.5 h-3.5" /> POC · Local-first · Windows/WSL ready</div>
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full glass text-xs text-cyan-200 mb-3"><Sparkles className="w-3.5 h-3.5" /> POC · Local-first · {nativeLabel} native</div>
             <h1 className="text-3xl md:text-5xl font-bold tracking-tight">Unified Performance Utility</h1>
             <p className="text-slate-400 mt-2 max-w-2xl">A striking, explainable health scan for your system — built as a testable POC with contracts ready for Tauri/Rust.</p>
           </div>
           <div className="glass rounded-2xl px-4 py-3 text-sm text-slate-300">
             <div><span className="text-slate-500">Host:</span> {s.capabilities?.hostname || '—'}</div>
-            <div><span className="text-slate-500">Platform:</span> {s.capabilities?.platform || '—'} {s.capabilities?.release || ''}</div>
-            <div><span className="text-slate-500">Mode:</span> {s.capabilities?.mode || '—'}</div>
+            <div><span className="text-slate-500">Platform:</span> {nativeLabel} · {s.capabilities?.arch || '—'} · {s.capabilities?.release || ''}</div>
+            <div><span className="text-slate-500">Mode:</span> {s.capabilities?.mode || '—'}{s.capabilities ? ` · ${s.capabilities.isElevated ? 'elevated' : 'standard'}` : ''}</div>
           </div>
         </header>
 
         {s.error && <div className="mb-4 glass rounded-xl px-4 py-3 text-rose-300 border border-rose-400/20">{s.error}</div>}
+
+        <PlatformPanel capabilities={s.capabilities} value={activeFamily} onChange={setOsView} />
+
+        {activeFamily !== nativeFamily && (
+          <div className="mb-6 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-slate-400">
+            You are viewing the <span className="text-slate-200">{activeFamily}</span> profile. Live data below still comes from this <span className="text-slate-200">{nativeLabel}</span> machine.
+          </div>
+        )}
 
         <section className="grid lg:grid-cols-[360px_1fr] gap-6 mb-6">
           <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="glass rounded-3xl p-6 flex flex-col items-center justify-center">
@@ -101,7 +118,7 @@ export default function App() {
                   kind: 'finding', title: f.title, subtitle: f.category, status: f.severity,
                   description: f.detail,
                   fields: [{label:'Evidence', value: f.evidence},{label:'Score impact', value: String(f.scoreImpact)},{label:'Category', value: f.category}],
-                  searchQuery: `${f.title} ${f.category} Windows performance fix`,
+                  searchQuery: `${f.title} ${f.category} ${stepsWord} performance fix`,
                 })} className="w-full text-left rounded-2xl border border-white/8 bg-white/[0.03] p-4 hover:bg-white/[0.06] transition">
                   <div className="flex items-start gap-3">
                     <div className="mt-0.5"><SevIcon s={f.severity} /></div>
@@ -209,7 +226,15 @@ export default function App() {
               <h2 className="text-lg font-semibold flex items-center gap-2"><Network className="w-5 h-5 text-cyan-300" /> Network Topology Map</h2>
               <p className="text-sm text-slate-400">Visual local network discovery (ARP/neighbor table). Click nodes for details.</p>
             </div>
-            <button onClick={() => s.loadTopology()} className="px-3 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-sm border border-white/10">Scan Network Map</button>
+            <div className="flex gap-2">
+              <button onClick={() => s.loadTopology()} className="px-3 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-sm border border-white/10">Scan Network Map</button>
+              <button
+                onClick={() => s.loadTopology(true)}
+                disabled={s.capabilities ? !s.capabilities.supports.deepTopology : false}
+                title="Ping every address on the /24 first, then read ARP. Slower but finds quiet devices."
+                className="px-3 py-2 rounded-xl bg-cyan-400/15 hover:bg-cyan-400/25 text-sm border border-cyan-300/25 disabled:opacity-40"
+              >Deep Scan</button>
+            </div>
           </div>
           {s.topology ? <TopologyMap topology={s.topology} onSelect={(n:any) => setDetail({
             kind: 'network', title: n.label || n.hostname || n.vendor || n.ip, subtitle: `${n.type} · ${n.confidence || 'unknown'} confidence`, status: n.status,
@@ -236,7 +261,7 @@ export default function App() {
             </div>
 
             <div className="glass rounded-3xl p-6">
-              <h2 className="text-lg font-semibold mb-4 flex items-center gap-2"><AlertTriangle className="w-5 h-5 text-amber-300" /> Drivers & Devices</h2>
+              <h2 className="text-lg font-semibold mb-4 flex items-center gap-2"><AlertTriangle className="w-5 h-5 text-amber-300" /> {isMac ? 'Extensions & Devices' : 'Drivers & Devices'}</h2>
               <div className="text-sm text-slate-400 mb-2">{report.modules.drivers?.summary || 'No driver scan data.'}</div>
               <div className="flex gap-2 flex-wrap mb-3 text-xs">
                 <span className="px-2 py-1 rounded-full bg-rose-400/15 text-rose-300">Critical: {report.modules.drivers?.criticalCount ?? 0}</span>
@@ -252,8 +277,10 @@ export default function App() {
                     kind: 'driver', title: d.name, subtitle: d.class || 'Device', status: `${d.status} · ${imp} impact`,
                     description: d.suggestion + (d.problem ? ` (${d.problem})` : ''),
                     fields: [{label:'Impact', value: imp},{label:'Tag', value: d.tag || '—'},{label:'Needs attention', value: d.needsAttention ? 'Yes' : 'No, usually harmless'},{label:'Class', value: d.class || '—'},{label:'Instance ID', value: d.instanceId || '—'},{label:'Problem', value: d.problem || '—'}],
-                    searchQuery: `${d.name} driver Windows 10 11 download fix ${d.status}`,
-                    actions: [{ label: 'Copy devmgmt.msc', onClick: () => navigator.clipboard?.writeText('devmgmt.msc') }, { label: 'Driver update guide', href: 'https://support.microsoft.com/windows/update-drivers-manually-in-windows-ec62f46c-ff14-c91d-eead-d7126dc1f7b6' }],
+                    searchQuery: isMac ? `${d.name} macOS system extension kext update ${d.status}` : `${d.name} driver Windows 10 11 download fix ${d.status}`,
+                    actions: isMac
+                      ? [{ label: 'Copy extensions check', onClick: () => navigator.clipboard?.writeText('systemextensionsctl list') }, { label: 'Apple extension guide', href: 'https://support.apple.com/guide/mac-help/mchl768f7291/mac' }]
+                      : [{ label: 'Copy devmgmt.msc', onClick: () => navigator.clipboard?.writeText('devmgmt.msc') }, { label: 'Driver update guide', href: 'https://support.microsoft.com/windows/update-drivers-manually-in-windows-ec62f46c-ff14-c91d-eead-d7126dc1f7b6' }],
                   })} className={`w-full text-left rounded-xl border px-3 py-2 text-sm hover:bg-white/[0.06] transition ${d.needsAttention ? 'bg-white/[0.03] border-white/10' : 'bg-white/[0.01] border-white/5 opacity-80'}`}>
                     <div className="flex justify-between gap-2 items-center"><span className="font-medium">{d.name}</span><span className={`text-xs px-2 py-0.5 rounded-full ${impColor}`}>{imp}</span></div>
                     <div className="text-xs text-slate-500 mt-1">{d.tag ? `[${d.tag}] ` : ''}{d.suggestion}</div>
@@ -271,9 +298,9 @@ export default function App() {
                 {(report.modules.startup?.items || []).slice(0,12).map((it:any, i:number) => (
                   <button key={i} onClick={() => setDetail({
                     kind: 'startup', title: it.name, subtitle: it.source, status: it.enabled ? 'Enabled' : 'Disabled',
-                    description: `Startup entry loaded from ${it.source}. ${it.manageable ? 'You can enable/disable this entry from here (HKCU Run, reversible).' : 'This entry is read-only in POC mode; use system tools for HKLM/admin items.'}`,
+                    description: `Startup entry loaded from ${it.source}. ${it.manageable ? (isMac ? 'You can enable/disable this user LaunchAgent from here (launchctl, reversible).' : 'You can enable/disable this entry from here (HKCU Run, reversible).') : (isMac ? 'This system LaunchAgent/Daemon is read-only in POC mode because it needs admin.' : 'This entry is read-only in POC mode; use system tools for HKLM/admin items.')}`,
                     fields: [{label:'Command', value: it.command || '—'},{label:'Source type', value: it.sourceType},{label:'Impact', value: it.impact},{label:'Manageable here', value: it.manageable ? 'Yes' : 'No (admin/system)'}],
-                    searchQuery: `${it.name} startup program Windows what is it`,
+                    searchQuery: `${it.name} startup program ${stepsWord} what is it`,
                     canToggle: !!it.manageable,
                     enabled: !!it.enabled,
                     onToggle: () => s.toggleStartup(it.name, it.sourceType, !it.enabled),
@@ -307,20 +334,89 @@ export default function App() {
                   )}
                 </div>
               )}
-              <div className="text-sm text-slate-300 mb-3"><span className="text-slate-500">Auto services not running:</span> {report.modules.services?.autoNotRunning?.length ?? 0}</div>
+              <div className="text-sm text-slate-300 mb-1"><span className="text-slate-500">{isMac ? 'Launch services:' : 'Auto services not running:'}</span> {isMac ? (report.modules.services?.summary || '—') : (report.modules.services?.autoNotRunning?.length ?? 0)}</div>
+              {isMac && report.modules.services?.autoNotRunning?.length > 0 && (
+                <div className="text-xs text-amber-300/90 mb-2">{report.modules.services.autoNotRunning.length} third-party agent(s) exited with an error.</div>
+              )}
               <div className="space-y-2 max-h-52 overflow-auto pr-1">
                 {(report.modules.network?.adapters || []).slice(0,8).map((a:any,i:number)=>(
                   <button key={i} onClick={() => setDetail({
                     kind: 'adapter', title: a.name, subtitle: a.type, status: a.status,
-                    description: /up/i.test(a.status) ? 'Network adapter is active. If you experience issues, update driver or reset adapter.' : 'Adapter is down/disabled. Enable it in Network Settings or Device Manager if needed.',
+                    description: /up/i.test(a.status) ? 'Network adapter is active. If you experience issues, update the driver or reset the adapter.' : (isMac ? 'Adapter is down/disabled. Enable it in System Settings → Network if needed.' : 'Adapter is down/disabled. Enable it in Network Settings or Device Manager if needed.'),
                     fields: [{label:'Speed', value: a.speed || '—'},{label:'MAC', value: a.mac || '—'}],
-                    searchQuery: `${a.name} ${a.type} driver network issue Windows`,
+                    searchQuery: `${a.name} ${a.type} network adapter issue ${stepsWord}`,
                   })} className="w-full text-left rounded-xl bg-white/[0.03] border border-white/8 px-3 py-2 text-sm flex justify-between gap-3 hover:bg-white/[0.06] transition">
                     <div><div className="font-medium">{a.name}</div><div className="text-xs text-slate-500">{a.type}</div></div>
                     <div className={`text-xs ${/up/i.test(a.status)?'text-emerald-400':'text-slate-400'}`}>{a.status}</div>
                   </button>
                 ))}
               </div>
+            </div>
+          </section>
+        )}
+
+        {mac && (
+          <section className="glass rounded-3xl p-6 mb-6">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-5">
+              <div>
+                <h2 className="text-lg font-semibold flex items-center gap-2"><Thermometer className="w-5 h-5 text-violet-300" /> macOS Deep Insights</h2>
+                <p className="text-sm text-slate-400">
+                  {mac.model || 'Mac'}{mac.chip ? ` · ${mac.chip}` : ''} · macOS {mac.macosVersion || '?'}{mac.build ? ` (${mac.build})` : ''} · {mac.arch}
+                  {mac.isAppleSilicon && <span className="ml-2 text-[11px] px-2 py-0.5 rounded-full bg-violet-400/15 text-violet-200 border border-violet-300/20">Apple Silicon</span>}
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <button onClick={() => s.applyRecommendation('mac-keep-awake')} disabled={s.cleaning} className="px-3 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-sm border border-white/10 disabled:opacity-50">Keep awake 1h</button>
+                <button onClick={() => s.applyRecommendation('flush-dns')} disabled={s.cleaning} className="px-3 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-sm border border-white/10 disabled:opacity-50">Flush DNS</button>
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-5">
+              <div className="rounded-2xl bg-white/[0.03] border border-white/8 p-4">
+                <div className="text-xs text-slate-500 flex items-center gap-1.5"><MemoryStick className="w-3.5 h-3.5" /> Memory pressure</div>
+                <div className={`text-2xl font-semibold mt-1 ${(mac.memoryPressurePercent ?? 0) >= 75 ? 'text-amber-300' : 'text-emerald-300'}`}>{mac.memoryPressurePercent != null ? `${mac.memoryPressurePercent}%` : '—'}</div>
+                <div className="text-xs text-slate-400 mt-1">{mac.memoryFreePercent != null ? `${mac.memoryFreePercent}% free` : 'free n/a'} · swap {fmtGB(mac.swapUsedBytes)}</div>
+              </div>
+              <div className="rounded-2xl bg-white/[0.03] border border-white/8 p-4">
+                <div className="text-xs text-slate-500 flex items-center gap-1.5"><Thermometer className="w-3.5 h-3.5" /> Thermal</div>
+                <div className={`text-2xl font-semibold mt-1 ${mac.thermal?.throttled ? 'text-rose-300' : 'text-emerald-300'}`}>{mac.thermal?.throttled ? 'Throttled' : 'Nominal'}</div>
+                <div className="text-xs text-slate-400 mt-1">CPU limit {mac.thermal?.speedLimit ?? '?'}% · {mac.thermal?.availableCpus || '?'} CPUs available</div>
+              </div>
+              <div className="rounded-2xl bg-white/[0.03] border border-white/8 p-4">
+                <div className="text-xs text-slate-500 flex items-center gap-1.5"><Battery className="w-3.5 h-3.5" /> Battery</div>
+                <div className="text-2xl font-semibold mt-1">{mac.battery?.percent != null ? `${mac.battery.percent}%` : '—'}</div>
+                <div className="text-xs text-slate-400 mt-1">{mac.battery?.condition || 'condition n/a'}{mac.battery?.cycleCount != null ? ` · ${mac.battery.cycleCount} cycles` : ''}{mac.battery?.healthPercent != null ? ` · health ~${mac.battery.healthPercent}%` : ''}</div>
+              </div>
+              <div className="rounded-2xl bg-white/[0.03] border border-white/8 p-4">
+                <div className="text-xs text-slate-500 flex items-center gap-1.5"><Lock className="w-3.5 h-3.5" /> Security</div>
+                <div className="text-sm mt-2 space-y-1">
+                  <div className="flex justify-between"><span className="text-slate-400">SIP</span><span className={/disabled/i.test(mac.sip || '') ? 'text-amber-300' : 'text-emerald-300'}>{mac.sip || '—'}</span></div>
+                  <div className="flex justify-between"><span className="text-slate-400">Gatekeeper</span><span className={mac.gatekeeperEnabled === false ? 'text-amber-300' : 'text-emerald-300'}>{mac.gatekeeperEnabled === false ? 'Off' : mac.gatekeeperEnabled ? 'On' : '—'}</span></div>
+                  <div className="flex justify-between"><span className="text-slate-400">FileVault</span><span className={mac.fileVault === 'Off' ? 'text-amber-300' : 'text-emerald-300'}>{mac.fileVault || '—'}</span></div>
+                </div>
+              </div>
+            </div>
+
+            {mac.notes.length > 0 && (
+              <div className="rounded-2xl border border-amber-300/20 bg-amber-400/[0.06] p-4 mb-5">
+                <div className="text-xs uppercase tracking-wide text-amber-200/80 mb-2">Signals to act on</div>
+                <ul className="space-y-1.5 text-sm text-amber-100/90">
+                  {mac.notes.map((n, i) => <li key={i} className="flex gap-2"><span className="text-amber-400">›</span><span>{n}</span></li>)}
+                </ul>
+              </div>
+            )}
+
+            <div className="grid md:grid-cols-2 gap-2">
+              {mac.commands.map((c, i) => (
+                <div key={i} className="rounded-xl bg-white/[0.03] border border-white/8 px-3 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-medium">{c.label}</span>
+                    <button onClick={() => navigator.clipboard?.writeText(c.command)} className="text-slate-500 hover:text-cyan-200 transition"><Info className="w-3.5 h-3.5" /></button>
+                  </div>
+                  <code className="block text-[11px] text-cyan-300/80 mt-1 break-all">{c.command}</code>
+                  <div className="text-xs text-slate-500 mt-1">{c.purpose}</div>
+                </div>
+              ))}
             </div>
           </section>
         )}

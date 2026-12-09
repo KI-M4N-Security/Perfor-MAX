@@ -1,5 +1,6 @@
 import si from 'systeminformation';
 import { runPwshJson, runPwsh } from '../powershell.js';
+import { scanNetworkMac } from './macos/network.js';
 
 export interface WifiInfo {
   connected: boolean;
@@ -9,6 +10,8 @@ export interface WifiInfo {
   band?: '2.4GHz' | '5GHz' | '6GHz' | 'unknown';
   channel?: number;
   signalPercent?: number;
+  rssiDbm?: number;
+  noiseDbm?: number;
   rxMbps?: number;
   txMbps?: number;
   authentication?: string;
@@ -16,6 +19,7 @@ export interface WifiInfo {
   bands?: WifiBandOption[];
   bestBand?: string;
   bandAdvice?: string;
+  phymode?: string;
 }
 
 export interface NetworkScanResult {
@@ -26,9 +30,20 @@ export interface NetworkScanResult {
   wifi?: WifiInfo;
   issues: string[];
   summary: string;
+  localIp?: string;
+  interfaceName?: string;
+  platformNotes?: string[];
 }
 
-export interface WifiBandOption { ssid: string; bssid?: string; band: '2.4GHz'|'5GHz'|'6GHz'|'unknown'; channel?: number; signalPercent?: number; }
+export interface WifiBandOption {
+  ssid: string;
+  bssid?: string;
+  band: '2.4GHz'|'5GHz'|'6GHz'|'unknown';
+  channel?: number;
+  signalPercent?: number;
+  rssiDbm?: number;
+  phymode?: string;
+}
 
 export function parseNetshBands(text: string): WifiBandOption[] {
   const options: WifiBandOption[] = [];
@@ -76,6 +91,7 @@ function parseNetshWlan(text: string): WifiInfo {
 }
 
 export async function scanNetwork(): Promise<NetworkScanResult> {
+  if (process.platform === 'darwin') return scanNetworkMac();
   const [netAdapters, gw, dnsRaw, latencyMs, wlanRaw] = await Promise.all([
     runPwshJson<any[]>('Get-NetAdapter -ErrorAction SilentlyContinue | Select-Object Name,Status,LinkSpeed,MacAddress,InterfaceDescription -First 20'),
     si.networkGatewayDefault().catch(() => ''),
@@ -98,12 +114,23 @@ export async function scanNetwork(): Promise<NetworkScanResult> {
     try {
       const bandRaw = await runPwsh('netsh wlan show networks mode=bssid', 8000);
       const allBands = parseNetshBands(bandRaw);
-      const sameSsid = allBands.filter(b => b.ssid === wifi.ssid);
-      wifi.bands = sameSsid.sort((a,b) => (b.signalPercent||0) - (a.signalPercent||0)).slice(0, 8);
-      const best = wifi.bands.find(b => b.band === '5GHz' || b.band === '6GHz') || wifi.bands[0];
+      const current: WifiBandOption = {
+        ssid: wifi.ssid, bssid: wifi.bssid, band: wifi.band || 'unknown',
+        channel: wifi.channel, signalPercent: wifi.signalPercent,
+      };
+      const sameSsid = [current, ...allBands.filter(b => b.ssid === wifi.ssid)]
+        .sort((a, b) => (b.signalPercent || 0) - (a.signalPercent || 0))
+        .slice(0, 8);
+      wifi.bands = sameSsid;
+      const bestOverall = sameSsid[0];
+      const bestFast = sameSsid
+        .filter(b => b.band === '5GHz' || b.band === '6GHz')
+        .sort((a, b) => (b.signalPercent || 0) - (a.signalPercent || 0))[0];
+      const fastIsViable = bestFast && (bestFast.signalPercent || 0) >= Math.max(35, (bestOverall?.signalPercent || 0) - 20);
+      const best = fastIsViable ? bestFast : bestOverall;
       if (best) {
         wifi.bestBand = best.band;
-        if (best.band !== wifi.band) wifi.bandAdvice = `Your router broadcasts "${wifi.ssid}" on ${best.band} (ch ${best.channel}, ${best.signalPercent ?? '?'}% signal). Connecting to that band should improve throughput/latency.`;
+        if (best.band !== wifi.band) wifi.bandAdvice = `Your router broadcasts "${wifi.ssid}" on ${best.band} (ch ${best.channel ?? '?'}, ${best.signalPercent ?? '?'}% signal). Connecting to that band should improve throughput/latency.`;
         else wifi.bandAdvice = `You are on the best detected band (${wifi.band}) for "${wifi.ssid}".`;
       }
     } catch {}
