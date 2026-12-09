@@ -1,0 +1,14 @@
+node_modules/
+dist/
+build/
+.vite/
+.DS_Store
+*.log
+.env
+.env.*
+server/data/
+web/dist/
+coverage/
+\.turbo/
+.idea/
+.vscode/
